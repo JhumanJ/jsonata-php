@@ -463,7 +463,7 @@ class Functions
         $tokens = $this->lexer->tokenize($expression);
         $ast = $this->parser->parse($tokens);
 
-        return $evaluator->evaluateWithContext($ast, $focus, $focus);
+        return $evaluator->evaluateInline($ast, $focus);
     }
 
     protected function jsonTypeSymbol(mixed $value, Evaluator $evaluator): string

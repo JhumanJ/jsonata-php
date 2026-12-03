@@ -11,6 +11,8 @@ trait RegistersDatetimeBuiltins
      */
     protected function datetimeBuiltinDefinitions(Evaluator $evaluator, mixed $rootContext): array
     {
+        $timestamp = $evaluator->evaluationTimestamp();
+
         return [
             $this->builtin('toMillis', function (array $arguments) use ($evaluator): ?int {
                 $value = $evaluator->stringifyPublic($arguments[0] ?? '');
@@ -50,14 +52,13 @@ trait RegistersDatetimeBuiltins
 
                 return $this->integerFormatter->parse($value, $picture);
             }, '<s-s:n>'),
-            $this->builtin('now', function (array $arguments) use ($evaluator): ?string {
+            $this->builtin('now', function (array $arguments) use ($evaluator, $timestamp): ?string {
                 $picture = array_key_exists(0, $arguments) && ! $evaluator->isMissing($arguments[0]) ? (string) $arguments[0] : null;
                 $timezone = array_key_exists(1, $arguments) && ! $evaluator->isMissing($arguments[1]) ? (string) $arguments[1] : null;
-                $timezone = $timezone === '0000' ? '+0000' : $timezone;
 
-                return $this->fromMillis((int) floor(microtime(true) * 1000), $picture, $timezone);
+                return $this->fromMillis($timestamp, $picture, $timezone);
             }, '<s?s?:s>'),
-            $this->builtin('millis', fn (): int => (int) floor(microtime(true) * 1000)),
+            $this->builtin('millis', fn (): int => $timestamp),
         ];
     }
 }
