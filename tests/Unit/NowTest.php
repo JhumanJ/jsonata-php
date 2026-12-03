@@ -16,6 +16,8 @@ it('formats $now with picture and timezone arguments like JavaScript', function 
     'timezone only picture' => ['$now("[Z]", "+0130")', '/^\+01:30$/'],
     'missing picture' => ['$now(missing)', '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/'],
     'missing timezone' => ['$now("[Y0001]", missing)', '/^\d{4}$/'],
+    'empty picture' => ['$now("")', '/^$/'],
+    'empty picture with timezone' => ['$now("", "+0130")', '/^$/'],
 ]);
 
 it('rejects a non-string $now picture like JavaScript', function () {
@@ -26,3 +28,11 @@ it('rejects a non-string $now picture like JavaScript', function () {
     expect(fn () => (new ExpressionService)->evaluate('$now(1)', null))
         ->toThrow(EvaluationException::class, 'Error T0410');
 });
+
+it('reports an invalid timezone as a JSONata formatting error', function (string $expression) {
+    expect(fn () => (new ExpressionService)->evaluate($expression, null))
+        ->toThrow(EvaluationException::class, 'Error D3130: Invalid timezone');
+})->with([
+    '$now("[Z]", "not-a-timezone")',
+    '$fromMillis(0, "[Z]", "not-a-timezone")',
+]);

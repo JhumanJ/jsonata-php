@@ -313,9 +313,15 @@ class Functions
             );
         }
 
-        $date = $date->setTimezone(new \DateTimeZone($timezone));
+        try {
+            $dateTimezone = new \DateTimeZone($timezone);
+        } catch (\Exception) {
+            throw new EvaluationException('Error D3130: Invalid timezone for date/time formatting.', 'D3130');
+        }
 
-        if ($picture === null || $picture === '') {
+        $date = $date->setTimezone($dateTimezone);
+
+        if ($picture === null) {
             if (! in_array($timezone, ['UTC', '+00:00'], true)) {
                 return $date->format('Y-m-d\TH:i:s.vP');
             }
