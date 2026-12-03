@@ -11,7 +11,7 @@ trait RegistersDatetimeBuiltins
      */
     protected function datetimeBuiltinDefinitions(Evaluator $evaluator, mixed $rootContext): array
     {
-        $timestamp = (int) floor(microtime(true) * 1000);
+        $timestamp = $evaluator->evaluationTimestamp();
 
         return [
             $this->builtin('toMillis', function (array $arguments) use ($evaluator): ?int {

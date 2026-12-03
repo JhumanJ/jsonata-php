@@ -28,6 +28,8 @@ it('returns the same $now and $millis value within one evaluation like JavaScrip
     '$now' => ['($a := $now(); $tick(); $a = $now())'],
     '$millis' => ['($a := $millis(); $tick(); $a = $millis())'],
     '$now matches $millis' => ['($a := $millis(); $tick(); $fromMillis($a) = $now())'],
+    '$millis inside $eval' => ['($a := $millis(); $tick(); $a = $eval("$millis()"))'],
+    '$now inside $eval' => ['($a := $now(); $tick(); $a = $eval("$now()"))'],
 ]);
 
 it('returns a new timestamp for each evaluation', function () {
@@ -38,4 +40,19 @@ it('returns a new timestamp for each evaluation', function () {
     $second = $service->evaluate('$millis()', null);
 
     expect($second)->toBeGreaterThan($first);
+});
+
+it('starts a new clock for a reentrant public evaluation and restores the outer clock', function () {
+    $service = new ExpressionService;
+    $result = $service->evaluate(
+        '($start := $millis(); $inner := $reenter(); [$start < $inner, $start = $eval("$millis()")])',
+        null,
+        ['reenter' => function () use ($service): int {
+            jsonata_test_wait_for_next_millisecond();
+
+            return $service->evaluate('$millis()', null);
+        }],
+    );
+
+    expect($result)->toBe([true, true]);
 });
