@@ -5,6 +5,7 @@ namespace JsonataPhp;
 use Closure;
 use JsonataPhp\Builtins\Signature;
 use stdClass;
+use WeakMap;
 
 class Evaluator
 {
@@ -16,12 +17,17 @@ class Evaluator
 
     private int $userCallDepth = 0;
 
-    private int $tailCallCount = 0;
+    /** @var (Closure(int): void)|null */
+    private ?Closure $onTailCallChain = null;
+
+    /** @var WeakMap<Closure, true> */
+    private WeakMap $userFunctions;
 
     public function __construct(
         private readonly Functions $functions,
     ) {
         $this->missingValue = new stdClass;
+        $this->userFunctions = new WeakMap;
     }
 
     /**
@@ -40,22 +46,37 @@ class Evaluator
     public function evaluateWithContext(array $ast, mixed $context, mixed $rootContext, array $bindings = []): mixed
     {
         $previousUserCallDepth = $this->userCallDepth;
-        $previousTailCallCount = $this->tailCallCount;
         $this->userCallDepth = 0;
-        $this->tailCallCount = 0;
-
-        $environment = [
-            ...$this->functions->defaultEnvironment($this, $rootContext),
-            ...$this->normalizeBindings($bindings),
-        ];
 
         try {
+            $environment = [
+                ...$this->functions->defaultEnvironment($this, $rootContext),
+                ...$this->normalizeBindings($bindings),
+            ];
             $result = $this->evaluateAst($ast, $context, $environment, $rootContext);
 
             return $this->isMissing($result) ? null : $this->unwrapTuples($result);
         } finally {
             $this->userCallDepth = $previousUserCallDepth;
-            $this->tailCallCount = $previousTailCallCount;
+        }
+    }
+
+    /**
+     * @template TResult
+     *
+     * @param  Closure(int): void  $observer
+     * @param  Closure(): TResult  $evaluate
+     * @return TResult
+     */
+    public function withTailCallObserver(Closure $observer, Closure $evaluate): mixed
+    {
+        $previousObserver = $this->onTailCallChain;
+        $this->onTailCallChain = $observer;
+
+        try {
+            return $evaluate();
+        } finally {
+            $this->onTailCallChain = $previousObserver;
         }
     }
 
@@ -1662,28 +1683,16 @@ class Evaluator
     private function createClosure(array $ast, mixed $definitionContext, array &$environment, mixed $rootContext): Closure
     {
         $closure = function (array $arguments, mixed $callContext = null, bool $tailPosition = false) use ($ast, $definitionContext, &$environment, $rootContext): mixed {
-            if ($tailPosition) {
-                $this->tailCallCount++;
-
-                if ($this->tailCallCount > self::MAX_TAIL_CALLS) {
+            if (! $tailPosition) {
+                if ($this->userCallDepth >= self::MAX_USER_CALL_DEPTH) {
                     throw new EvaluationException(
                         'Error U1001: Stack overflow error.',
                         'U1001',
                         (int) ($ast['position'] ?? 0)
                     );
                 }
-            } else {
+
                 $this->userCallDepth++;
-
-                if ($this->userCallDepth > self::MAX_USER_CALL_DEPTH) {
-                    $this->userCallDepth--;
-
-                    throw new EvaluationException(
-                        'Error U1001: Stack overflow error.',
-                        'U1001',
-                        (int) ($ast['position'] ?? 0)
-                    );
-                }
             }
 
             $localEnvironment = $environment;
@@ -1702,7 +1711,9 @@ class Evaluator
                     }
                 }
 
-                return $this->evaluateTailAst($ast['body'], $effectiveContext, $localEnvironment, $rootContext);
+                $result = $this->evaluateTailAst($ast['body'], $effectiveContext, $localEnvironment, $rootContext);
+
+                return $tailPosition ? $result : $this->resolveTailCalls($result);
             } finally {
                 if (! $tailPosition) {
                     $this->userCallDepth--;
@@ -1710,7 +1721,10 @@ class Evaluator
             }
         };
 
-        return $this->functions->registerFunctionArity($closure, count($ast['parameters']));
+        $closure = $this->functions->registerFunctionArity($closure, count($ast['parameters']));
+        $this->userFunctions[$closure] = true;
+
+        return $closure;
     }
 
     /**
@@ -1832,7 +1846,34 @@ class Evaluator
             );
         }
 
+        if ($tailPosition && isset($this->userFunctions[$callee])) {
+            return new TailCall($callee, $arguments, $context, (int) ($ast['position'] ?? 0));
+        }
+
         return $callee($arguments, $context, $tailPosition);
+    }
+
+    private function resolveTailCalls(mixed $result): mixed
+    {
+        // Each chain has its own budget. Completed calls in collection
+        // callbacks neither consume another chain's budget nor keep stack frames.
+        $calls = 0;
+        try {
+            while ($result instanceof TailCall) {
+                if ($calls >= self::MAX_TAIL_CALLS) {
+                    throw new EvaluationException('Error U1001: Stack overflow error.', 'U1001', $result->position);
+                }
+
+                $calls++;
+                $result = ($result->callee)($result->arguments, $result->context, true);
+            }
+
+            return $result;
+        } finally {
+            if ($calls > 0 && $this->onTailCallChain !== null) {
+                ($this->onTailCallChain)($calls);
+            }
+        }
     }
 
     /**
