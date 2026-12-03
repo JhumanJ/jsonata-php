@@ -17,6 +17,8 @@ class Evaluator
 
     private int $userCallDepth = 0;
 
+    private ?int $evaluationTimestamp = null;
+
     /** @var (Closure(int): void)|null */
     private ?Closure $onTailCallChain = null;
 
@@ -45,8 +47,40 @@ class Evaluator
      */
     public function evaluateWithContext(array $ast, mixed $context, mixed $rootContext, array $bindings = []): mixed
     {
+        return $this->evaluateAtTimestamp($ast, $context, $rootContext, $bindings, $this->readClock());
+    }
+
+    /**
+     * @internal
+     *
+     * @param  array<string, mixed>  $ast
+     */
+    public function evaluateInline(array $ast, mixed $focus): mixed
+    {
+        return $this->evaluateAtTimestamp($ast, $focus, $focus, [], $this->evaluationTimestamp());
+    }
+
+    /** @internal */
+    public function evaluationTimestamp(): int
+    {
+        return $this->evaluationTimestamp ?? $this->readClock();
+    }
+
+    private function readClock(): int
+    {
+        return (int) floor(microtime(true) * 1000);
+    }
+
+    /**
+     * @param  array<string, mixed>  $ast
+     * @param  array<string, mixed>  $bindings
+     */
+    private function evaluateAtTimestamp(array $ast, mixed $context, mixed $rootContext, array $bindings, int $timestamp): mixed
+    {
         $previousUserCallDepth = $this->userCallDepth;
+        $previousTimestamp = $this->evaluationTimestamp;
         $this->userCallDepth = 0;
+        $this->evaluationTimestamp = $timestamp;
 
         try {
             $environment = [
@@ -58,6 +92,7 @@ class Evaluator
             return $this->isMissing($result) ? null : $this->unwrapTuples($result);
         } finally {
             $this->userCallDepth = $previousUserCallDepth;
+            $this->evaluationTimestamp = $previousTimestamp;
         }
     }
 
