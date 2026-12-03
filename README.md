@@ -94,6 +94,13 @@ $result = $jsonata->evaluate(
 );
 ```
 
+JSONata evaluation distinguishes an empty object from an empty array. For PHP
+callers, `evaluate()` and `evaluateWithTailCallObserver()` retain their existing
+behavior of returning both as `[]`. Use `evaluatePreservingEmptyObjects()` when
+the PHP result must retain that distinction. It returns an empty object as
+`stdClass`, including in nested results. To preserve empty objects in the input,
+pass them as `stdClass` instead of decoding them into associative arrays.
+
 ## Development
 
 ```bash

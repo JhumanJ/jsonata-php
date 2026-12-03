@@ -42,6 +42,19 @@ class ExpressionService
     }
 
     /**
+     * Return empty JSON objects as stdClass, including inside arrays and objects.
+     *
+     * @param  array<string, mixed>  $bindings
+     */
+    public function evaluatePreservingEmptyObjects(string $expression, mixed $context, array $bindings = []): mixed
+    {
+        $tokens = $this->lexer->tokenize($expression);
+        $ast = $this->parser->parse($tokens);
+
+        return $this->evaluator->evaluatePreservingEmptyObjects($ast, $context, $bindings);
+    }
+
+    /**
      * The observer receives the number of dispatched calls when each chain
      * completes or fails, including chains in nested evaluations.
      *

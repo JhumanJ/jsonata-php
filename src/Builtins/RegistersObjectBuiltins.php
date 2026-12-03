@@ -3,6 +3,7 @@
 namespace JsonataPhp\Builtins;
 
 use JsonataPhp\Evaluator;
+use stdClass;
 
 trait RegistersObjectBuiltins
 {
@@ -23,18 +24,18 @@ trait RegistersObjectBuiltins
                 return $this->lookupValue($input, (string) $key, $evaluator);
             }, '<x-s:x>'),
             $this->builtin('keys', fn (array $arguments): mixed => $this->keysOf($arguments[0] ?? null, $evaluator), '<x-:a<s>>'),
-            $this->builtin('merge', fn (array $arguments): array => $this->mergeObjects($evaluator->toSequence($arguments[0] ?? null)), '<a<o>:o>'),
+            $this->builtin('merge', fn (array $arguments): array|stdClass => $this->mergeObjects($evaluator->toSequence($arguments[0] ?? null)), '<a<o>:o>'),
             $this->builtin('spread', function (array $arguments) use ($evaluator): mixed {
                 $input = $arguments[0] ?? null;
 
-                if ($input === []) {
+                if ($input === [] || $evaluator->isEmptyObject($input)) {
                     return $evaluator->missingValuePublic();
                 }
 
                 if (is_array($input) && array_is_list($input)) {
                     $spread = [];
                     foreach ($input as $item) {
-                        $value = $this->spreadValue($item);
+                        $value = $this->spreadValue($item, $evaluator);
 
                         if (is_array($value) && array_is_list($value)) {
                             $spread = [...$spread, ...$value];
@@ -49,12 +50,16 @@ trait RegistersObjectBuiltins
                 }
 
                 return is_array($input)
-                    ? $evaluator->collapseSequence($this->spreadValue($input))
-                    : $this->spreadValue($input);
+                    ? $evaluator->collapseSequence($this->spreadValue($input, $evaluator))
+                    : $this->spreadValue($input, $evaluator);
             }, '<x-:x>'),
             $this->builtin('each', function (array $arguments) use ($evaluator): mixed {
                 $input = $arguments[0] ?? null;
                 $callback = $arguments[1] ?? null;
+
+                if ($evaluator->isEmptyObject($input)) {
+                    return $evaluator->missingValuePublic();
+                }
 
                 if (! is_array($input) || array_is_list($input)) {
                     return null;
@@ -74,6 +79,10 @@ trait RegistersObjectBuiltins
                 $input = $arguments[0] ?? null;
                 $callback = $arguments[1] ?? null;
 
+                if ($evaluator->isEmptyObject($input)) {
+                    return $evaluator->missingValuePublic();
+                }
+
                 if (! is_array($input) || array_is_list($input) || ! $callback instanceof \Closure) {
                     return null;
                 }
@@ -90,16 +99,28 @@ trait RegistersObjectBuiltins
             $this->builtin('clone', function (array $arguments): mixed {
                 $encoded = json_encode($arguments[0] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
-                return $encoded === false ? null : json_decode($encoded, true);
+                return $encoded === false ? null : $this->normalizeClonedJson(json_decode($encoded));
             }, '<(oa)-:o>'),
         ];
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
-    private function spreadValue(mixed $input): mixed
+    private function normalizeClonedJson(mixed $value): mixed
     {
+        if ($value instanceof stdClass && get_object_vars($value) !== []) {
+            $value = get_object_vars($value);
+        }
+
+        return is_array($value)
+            ? array_map($this->normalizeClonedJson(...), $value)
+            : $value;
+    }
+
+    private function spreadValue(mixed $input, Evaluator $evaluator): mixed
+    {
+        if ($evaluator->isEmptyObject($input)) {
+            return [];
+        }
+
         if (! is_array($input)) {
             return $input;
         }
@@ -108,7 +129,7 @@ trait RegistersObjectBuiltins
             $result = [];
 
             foreach ($input as $item) {
-                $value = $this->spreadValue($item);
+                $value = $this->spreadValue($item, $evaluator);
                 if (is_array($value) && array_is_list($value)) {
                     $result = [...$result, ...$value];
 

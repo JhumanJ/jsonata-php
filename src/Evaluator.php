@@ -47,7 +47,20 @@ class Evaluator
      */
     public function evaluateWithContext(array $ast, mixed $context, mixed $rootContext, array $bindings = []): mixed
     {
-        return $this->evaluateAtTimestamp($ast, $context, $rootContext, $bindings, $this->readClock());
+        $result = $this->evaluateAtTimestamp($ast, $context, $rootContext, $bindings, $this->readClock());
+
+        return $this->unwrapTuples($result, preserveEmptyObjects: false);
+    }
+
+    /**
+     * @internal
+     *
+     * @param  array<string, mixed>  $ast
+     * @param  array<string, mixed>  $bindings
+     */
+    public function evaluatePreservingEmptyObjects(array $ast, mixed $context, array $bindings = []): mixed
+    {
+        return $this->unwrapTuples($this->evaluateAtTimestamp($ast, $context, $context, $bindings, $this->readClock()));
     }
 
     /**
@@ -57,7 +70,7 @@ class Evaluator
      */
     public function evaluateInline(array $ast, mixed $focus): mixed
     {
-        return $this->evaluateAtTimestamp($ast, $focus, $focus, [], $this->evaluationTimestamp());
+        return $this->unwrapTuples($this->evaluateAtTimestamp($ast, $focus, $focus, [], $this->evaluationTimestamp()));
     }
 
     /** @internal */
@@ -89,7 +102,7 @@ class Evaluator
             ];
             $result = $this->evaluateAst($ast, $context, $environment, $rootContext);
 
-            return $this->isMissing($result) ? null : $this->unwrapTuples($result);
+            return $this->isMissing($result) ? null : $result;
         } finally {
             $this->userCallDepth = $previousUserCallDepth;
             $this->evaluationTimestamp = $previousTimestamp;
@@ -140,6 +153,12 @@ class Evaluator
         return $this->missingValue;
     }
 
+    /** @internal */
+    public function isEmptyObject(mixed $value): bool
+    {
+        return $value instanceof stdClass && ! $this->isMissing($value) && get_object_vars($value) === [];
+    }
+
     public function normalizeValuePublic(mixed $value): mixed
     {
         if ($this->isMissing($value)) {
@@ -152,10 +171,6 @@ class Evaluator
     public function normalizePreservingMissingPublic(mixed $value): mixed
     {
         if ($this->isMissing($value)) {
-            return $value;
-        }
-
-        if ($value instanceof stdClass && get_object_vars($value) === []) {
             return $value;
         }
 
@@ -1406,10 +1421,6 @@ class Evaluator
      */
     private function evaluateObjectLiteral(array $ast, mixed $context, array &$environment, mixed $rootContext): mixed
     {
-        if ($ast['pairs'] === []) {
-            return new stdClass;
-        }
-
         $object = [];
 
         foreach ($ast['pairs'] as $pair) {
@@ -1452,15 +1463,15 @@ class Evaluator
             }
         }
 
-        return $object;
+        return $object === [] ? new stdClass : $object;
     }
 
     /**
      * @param  array<string, mixed>  $ast
      * @param  array<string, mixed>  $environment
-     * @return array<string, mixed>
+     * @return array<string, mixed>|stdClass
      */
-    private function evaluateGroup(array $ast, mixed $context, array &$environment, mixed $rootContext): array
+    private function evaluateGroup(array $ast, mixed $context, array &$environment, mixed $rootContext): array|stdClass
     {
         $sequence = $this->pathInputSequence(
             $this->evaluateAst($ast['target'], $context, $environment, $rootContext)
@@ -1567,7 +1578,7 @@ class Evaluator
             }
         }
 
-        return $grouped;
+        return $grouped === [] ? new stdClass : $grouped;
     }
 
     /**
@@ -1801,13 +1812,10 @@ class Evaluator
                 $update = $this->evaluateAst($ast['update'], $match, $localEnvironment, $transformRootContext);
 
                 if (! $this->isMissing($update) && $update !== null) {
-                    $updateIsEmptyObjectLiteral = ($ast['update']['type'] ?? null) === 'object'
-                        && ($ast['update']['pairs'] ?? []) === []
-                        && $update instanceof stdClass
-                        && get_object_vars($update) === [];
-                    $updateProperties = $updateIsEmptyObjectLiteral ? [] : $update;
+                    $updateIsEmptyObject = $this->isEmptyObject($update);
+                    $updateProperties = $updateIsEmptyObject ? [] : $update;
 
-                    if (! $updateIsEmptyObjectLiteral && (! is_array($updateProperties) || array_is_list($updateProperties))) {
+                    if (! $updateIsEmptyObject && (! is_array($updateProperties) || array_is_list($updateProperties))) {
                         throw new EvaluationException(
                             sprintf(
                                 'Error T2011: The insert/update clause of the transform expression must evaluate to an object: %s',
@@ -1818,7 +1826,9 @@ class Evaluator
                         );
                     }
 
-                    if (! is_array($match)) {
+                    if ($this->isEmptyObject($match) && $updateProperties !== []) {
+                        $match = $updateProperties;
+                    } elseif (! is_array($match) && ! $this->isEmptyObject($match)) {
                         throw new EvaluationException(
                             'Error T2011: The insert/update clause of the transform expression must target an object value.',
                             'T2011',
@@ -1840,10 +1850,15 @@ class Evaluator
                     continue;
                 }
 
+                $matchWasObject = is_array($match) && ! array_is_list($match);
                 foreach ($this->normalizeTransformDeleteKeys($deletions, $ast) as $property) {
                     if (is_array($match)) {
                         unset($match[$property]);
                     }
+                }
+
+                if ($matchWasObject && $match === []) {
+                    $match = new stdClass;
                 }
             }
 
@@ -2753,6 +2768,10 @@ class Evaluator
 
     private function deepEquals(mixed $left, mixed $right): bool
     {
+        if ($this->isEmptyObject($left) || $this->isEmptyObject($right)) {
+            return $this->isEmptyObject($left) && $this->isEmptyObject($right);
+        }
+
         if ($left === null || $right === null) {
             return $left === $right;
         }
@@ -3404,13 +3423,13 @@ class Evaluator
         ], $parent ?? $this->tupleParent($value), $this->tupleLookupParent($value), $parentContextParent ?? $this->tupleParentContextParent($value));
     }
 
-    private function unwrapTuples(mixed $value): mixed
+    private function unwrapTuples(mixed $value, bool $preserveEmptyObjects = true): mixed
     {
         if ($this->isTuple($value)) {
-            return $this->unwrapTuples($this->tupleValue($value));
+            return $this->unwrapTuples($this->tupleValue($value), $preserveEmptyObjects);
         }
 
-        if ($value instanceof stdClass && get_object_vars($value) === []) {
+        if (! $preserveEmptyObjects && $this->isEmptyObject($value)) {
             return [];
         }
 
@@ -3421,7 +3440,7 @@ class Evaluator
         $result = [];
 
         foreach ($value as $key => $item) {
-            $result[$key] = $this->unwrapTuples($item);
+            $result[$key] = $this->unwrapTuples($item, $preserveEmptyObjects);
         }
 
         return $result;

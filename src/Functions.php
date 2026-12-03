@@ -16,6 +16,7 @@ use JsonataPhp\Formatters\DateTimeFormatter;
 use JsonataPhp\Formatters\IntegerFormatter;
 use JsonataPhp\Formatters\NumberFormatter;
 use ReflectionFunction;
+use stdClass;
 
 class Functions
 {
@@ -148,13 +149,17 @@ class Functions
 
     /**
      * @param  array<int, mixed>  $items
-     * @return array<string, mixed>
+     * @return array<string, mixed>|stdClass
      */
-    protected function mergeObjects(array $items): array
+    protected function mergeObjects(array $items): array|stdClass
     {
         $merged = [];
 
         foreach ($items as $item) {
+            if ($item instanceof stdClass && get_object_vars($item) === []) {
+                continue;
+            }
+
             if (! is_array($item) || array_is_list($item)) {
                 throw new EvaluationException(
                     'Error T0412: $merge expects object values.',
@@ -167,7 +172,7 @@ class Functions
             }
         }
 
-        return $merged;
+        return $merged === [] ? new stdClass : $merged;
     }
 
     /**
