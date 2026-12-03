@@ -2,6 +2,7 @@
 
 namespace JsonataPhp;
 
+use Closure;
 use JsonataPhp\Formatters\IntegerFormatter;
 use JsonataPhp\Formatters\NumberFormatter;
 
@@ -38,5 +39,24 @@ class ExpressionService
         $ast = $this->parser->parse($tokens);
 
         return $this->evaluator->evaluateWithContext($ast, $context, $context, $bindings);
+    }
+
+    /**
+     * The observer receives the number of dispatched calls when each chain
+     * completes or fails, including chains in nested evaluations.
+     *
+     * @param  array<string, mixed>  $bindings
+     * @param  Closure(int): void  $observer
+     */
+    public function evaluateWithTailCallObserver(
+        string $expression,
+        mixed $context,
+        array $bindings,
+        Closure $observer,
+    ): mixed {
+        return $this->evaluator->withTailCallObserver(
+            $observer,
+            fn () => $this->evaluate($expression, $context, $bindings),
+        );
     }
 }
