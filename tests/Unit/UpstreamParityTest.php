@@ -2,6 +2,7 @@
 
 use JsonataPhp\EvaluationException;
 use JsonataPhp\ExpressionService;
+use PHPUnit\Framework\ExpectationFailedException;
 
 function jsonata_upstream_theme_cases(string $theme): array
 {
@@ -275,6 +276,45 @@ function jsonata_upstream_theme_cases(string $theme): array
 }
 
 /**
+ * Known cases where jsonata-php returns null and jsonata-js returns undefined, or the reverse.
+ * The undefined-vs-null check skips these cases. Remove an entry when its fix merges.
+ *
+ * @return array<string, string>
+ */
+function jsonata_upstream_known_undefined_divergences(): array
+{
+    return [
+        'function-assert/case001.json' => '$assert() returns null instead of undefined (no PR yet)',
+        'function-assert/case007.json' => '$assert() returns null instead of undefined (no PR yet)',
+        'function-average/case003.json' => '$average([]) returns null (no PR yet)',
+        'function-max/case003.json' => '$max([]) returns null (no PR yet)',
+        'function-max/case017.json' => '$min([]) returns null (no PR yet)',
+        'function-tomillis/parseDateTime.json#1' => '$toMillis() returns null when the picture does not match (no PR yet)',
+        'function-tomillis/parseDateTime.json#34' => '$toMillis() returns null when the picture does not match (no PR yet)',
+        'function-typeOf/case001.json' => '$type() of an undefined value returns null (no PR yet)',
+        'function-distinct/distinct.json#3' => '$distinct(null) returns undefined instead of null (no PR yet)',
+    ];
+}
+
+/**
+ * Exact PHP results for fixtures where JavaScript returns undefined.
+ *
+ * @return array<string, bool|string>
+ */
+function jsonata_upstream_known_scalar_divergences(): array
+{
+    return [
+        // PHP returns false for relational comparisons with a missing operand.
+        'comparison-operators/case027.json' => false,
+        'comparison-operators/case028.json' => false,
+        // PHP converts a missing value to false in $boolean() and to '' in $join().
+        'function-boolean/case020.json' => false,
+        'function-join/case007.json' => '',
+        'function-signatures/case018.json' => '',
+    ];
+}
+
+/**
  * @return array<string, true>
  */
 function jsonata_upstream_enabled_case_ids(): array
@@ -451,7 +491,10 @@ function jsonata_upstream_assert_case(ExpressionService $service, array $case): 
     $input = jsonata_upstream_input($case);
     $bindings = $case['bindings'] ?? [];
 
-    $js = ($case['_group'] ?? null) === 'tail-recursion'
+    // This descendant fixture supplies no input. The JavaScript helper sends explicit JSON null.
+    $useFixtureOutcome = ($case['_group'] ?? null) === 'tail-recursion'
+        || $case['_case_id'] === 'descendent-operator/case016.json';
+    $js = $useFixtureOutcome
         ? jsonata_test_expected_upstream_outcome($case)
         : jsonata_test_evaluate_with_local_js(
             $case['expr'],
@@ -485,11 +528,52 @@ function jsonata_upstream_assert_case(ExpressionService $service, array $case): 
         return;
     }
 
+    if ($php['result'] === null || $js['result'] === null) {
+        if ($php['result'] !== null && ($js['undefinedResult'] ?? false)) {
+            $knownResult = jsonata_upstream_known_scalar_divergences()[$case['_case_id']] ?? null;
+            expect($php['result'])->toBe($knownResult, $case['_case_id']);
+
+            return;
+        }
+
+        expect($php['result'])->toBe($js['result'], $case['_case_id']);
+
+        if (! isset(jsonata_upstream_known_undefined_divergences()[$case['_case_id']])) {
+            // evaluate() exposes both null and undefined as PHP null.
+            expect($service->evaluate('$exists(('.$case['expr'].'))', $input, $bindings))
+                ->toBe(($js['undefinedResult'] ?? false) !== true, $case['_case_id'].' :: undefined vs null');
+        }
+
+        return;
+    }
+
     $unordered = (bool) ($case['unordered'] ?? false);
 
-    expect(jsonata_upstream_normalize($php['result'] ?? null, $unordered))
-        ->toEqual(jsonata_upstream_normalize($js['result'] ?? null, $unordered), $case['_case_id']);
+    expect(jsonata_upstream_normalize($php['result'], $unordered))
+        ->toEqual(jsonata_upstream_normalize($js['result'], $unordered), $case['_case_id']);
 }
+
+it('rejects a scalar substituted for null or undefined and vice versa', function (string $expression, mixed $phpResult) {
+    $service = new class($phpResult) extends ExpressionService
+    {
+        public function __construct(private mixed $result) {}
+
+        public function evaluate(string $expression, mixed $context, array $bindings = []): mixed
+        {
+            return $this->result;
+        }
+    };
+
+    expect(fn () => jsonata_upstream_assert_case($service, [
+        'expr' => $expression,
+        '_case_id' => 'strict-null-comparison',
+    ]))->toThrow(ExpectationFailedException::class, 'strict-null-comparison');
+})->with([
+    'false instead of null' => ['null', false],
+    'zero instead of null' => ['null', 0],
+    'empty string instead of undefined' => ['nothing', ''],
+    'null instead of false' => ['false', null],
+]);
 
 describe('Upstream Jsonata parity fixtures', function () {
     beforeEach(function () {
