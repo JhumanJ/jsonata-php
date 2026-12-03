@@ -52,7 +52,12 @@ trait RegistersDatetimeBuiltins
 
                 return $this->integerFormatter->parse($value, $picture);
             }, '<s-s:n>'),
-            $this->builtin('now', fn (): string => $this->fromMillis($timestamp)),
+            $this->builtin('now', function (array $arguments) use ($evaluator, $timestamp): ?string {
+                $picture = array_key_exists(0, $arguments) && ! $evaluator->isMissing($arguments[0]) ? (string) $arguments[0] : null;
+                $timezone = array_key_exists(1, $arguments) && ! $evaluator->isMissing($arguments[1]) ? (string) $arguments[1] : null;
+
+                return $this->fromMillis($timestamp, $picture, $timezone);
+            }, '<s?s?:s>'),
             $this->builtin('millis', fn (): int => $timestamp),
         ];
     }
